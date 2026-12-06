@@ -180,12 +180,72 @@ if (staffForm) action(staffForm, async () => {
   staffForm.reset()
 })
 
+async function researchLeads(criteria, version, results, excludeQr) {
+  const {data,error} = await client.functions.invoke('lead-research',{body:criteria})
+  if (version !== accountVersion) return
+  const status = $('lead-status')
+  if (error) {
+    const detail = await error.context?.json?.().catch(() => null)
+    status.textContent = detail?.error || '網路查證暫時無法使用。可取消勾選查證，改用地圖搜尋。'
+    return
+  }
+  const countPlatforms = row => Number(Boolean(row.foodpanda)) + Number(Boolean(row.ubereats))
+  const leads = data.leads.filter(row => !excludeQr || row.qr?.value !== '已有QR點餐')
+    .sort((a,b) => countPlatforms(b) - countPlatforms(a))
+  status.textContent = leads.length ? '符合條件 ' + leads.length + ' 家，雙平台優先' : '沒有找到可查證的商家。可調整地區或關鍵字。'
+  for (const lead of leads) {
+    const item = document.createElement('li')
+    const card = document.createElement('article')
+    const body = document.createElement('div')
+    const heading = document.createElement('strong')
+    heading.textContent = lead.name
+    const address = document.createElement('p')
+    address.textContent = lead.address
+    body.append(heading,address)
+    for (const [label, evidence] of [['foodpanda',lead.foodpanda],['Uber Eats',lead.ubereats],['QR 點餐',lead.qr],['電話',lead.phone],['LINE',lead.line]]) {
+      const line = document.createElement('div')
+      line.append(label + '：')
+      let url
+      try { url = new URL(evidence?.url) } catch {}
+      if (url?.protocol === 'https:') {
+        const link = document.createElement('a')
+        link.href=url.href
+        link.target='_blank'
+        link.rel='noopener noreferrer'
+        link.textContent=evidence.value
+        line.append(link)
+      } else line.append('待確認')
+      body.append(line)
+    }
+    const button = document.createElement('button')
+    button.textContent='建立客戶'
+    action(button, async () => {
+      await openEditor()
+      customerForm.elements.name.value=lead.name
+      customerForm.elements.region.value=criteria.region === '全台灣' ? '' : criteria.region
+      customerForm.elements.industry.value=criteria.industry
+      customerForm.elements.phone.value=lead.phone?.value || ''
+      customerForm.elements.notes.value=[lead.address,lead.line && 'LINE：'+lead.line.value, ...[lead.foodpanda,lead.ubereats,lead.qr,lead.phone,lead.line].map(e=>e?.url)].filter(Boolean).join('\n')
+    })
+    card.append(body,button)
+    item.append(card)
+    results.append(item)
+  }
+}
+
 const form = $('lead-search')
 action(form, async () => {
   const version = accountVersion
   const results = $('lead-results')
   results.replaceChildren()
-  const criteria = Object.fromEntries(new FormData(form))
+  const {region, industry, keyword} = Object.fromEntries(new FormData(form))
+  const criteria = {region, industry, keyword}
+  if ($('lead-status')) $('lead-status').textContent = '正在搜尋，請稍候…'
+  if (form.elements.research?.checked) {
+    await researchLeads(criteria, version, results, form.elements.excludeQr.checked)
+    return
+  }
+  if ($('lead-status')) $('lead-status').textContent = ''
   const {data, error} = await client.functions.invoke('lead-search', {body: criteria})
   if (version !== accountVersion) return
   if (error) {
@@ -256,6 +316,3 @@ try {
     }
   })
 } catch (error) { $('status').textContent = error.message }
-
-
-

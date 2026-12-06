@@ -1,0 +1,174 @@
+import { config } from './config.js'
+import { columns, decodeCsv, encodeCsv } from './csv.js'
+
+const $ = id => document.getElementById(id)
+const stages = { lead:'待開發', contacted:'已聯絡', proposal:'已報價', won:'已成交', lost:'已結案' }
+const editor = $('editor'), customerForm = $('customer')
+let client, session, rows = [], selected, accountVersion = 0
+for (const [value, label] of Object.entries(stages)) customerForm.elements.stage.add(new Option(label, value))
+
+function unwrap({ data, error }) {
+  if (error) throw error
+  return data
+}
+async function all(query) {
+  const result = []
+  for (let start = 0; ; start += 100) {
+    const batch = unwrap(await query().range(start, start + 99))
+    result.push(...batch)
+    if (batch.length < 100) return result
+  }
+}
+function action(element, handler) {
+  let busy = false
+  const run = async event => {
+    event.preventDefault()
+    if (busy) return
+    busy = true
+    const controls = element.matches('form') ? [...element.querySelectorAll('button:not([data-close])')] : [element]
+    const message = editor.open ? $('dialog-status') : $('status')
+    message.textContent = ''
+    controls.forEach(control => control.disabled = true)
+    try { await handler(event) }
+    catch (error) { message.textContent = error.message || '操作失敗，請重試' }
+    finally { controls.forEach(control => control.disabled = false); busy = false }
+  }
+  element.addEventListener(element.matches('form') ? 'submit' : element.type === 'file' ? 'change' : 'click', run)
+}
+function render() {
+  const today = new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Taipei'}).format(new Date())
+  const keyword = $('search').value.trim().toLowerCase()
+  const due = row => row.next_followup && row.next_followup <= today
+  const visible = rows.filter(row => (!$('due').checked || due(row)) &&
+    [row.name,row.contact,row.phone,row.region,row.industry].some(value => value.toLowerCase().includes(keyword)))
+  $('counts').textContent = '客戶 ' + rows.length + ' 家 · 待追蹤 ' + rows.filter(due).length + ' 家 · ' +
+    Object.entries(stages).map(([key,label]) => label + ' ' + rows.filter(row => row.stage === key).length).join(' · ')
+  $('customers').replaceChildren(...visible.map(row => {
+    const article = document.createElement('article')
+    const info = document.createElement('span')
+    info.textContent = [row.name, row.region, row.industry, stages[row.stage], row.next_followup && '追蹤 ' + row.next_followup].filter(Boolean).join(' · ')
+    const button = document.createElement('button')
+    button.textContent = '查看與編輯'
+    action(button, () => openEditor(row))
+    article.append(info, button)
+    return article
+  }))
+  if (!visible.length) $('customers').textContent = '沒有符合條件的客戶'
+}
+async function load() {
+  const version = accountVersion
+  const data = await all(() => client.from('crm_customers').select().order('created_at', {ascending:false}).order('id'))
+  if (version === accountVersion && session) { rows = data; render() }
+}
+async function history() {
+  const id = selected?.id
+  if (!id) return
+  const version = accountVersion
+  const data = await all(() => client.from('crm_activities').select('created_at,note').eq('customer_id',id).order('created_at',{ascending:false}).order('id'))
+  if (version !== accountVersion || id !== selected?.id || !editor.open) return
+  $('activities').replaceChildren(...data.map(item => {
+    const li = document.createElement('li')
+    li.textContent = new Date(item.created_at).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'}) + ' · ' + item.note
+    return li
+  }))
+}
+async function openEditor(row = null) {
+  selected = row
+  customerForm.reset()
+  $('activity').reset()
+  $('activities').replaceChildren()
+  $('dialog-status').textContent = ''
+  if (row) for (const key of columns) customerForm.elements[key].value = row[key] ?? ''
+  $('history').hidden = !row
+  editor.showModal()
+  try { await history() }
+  catch (error) { $('dialog-status').textContent = error.message }
+}
+function payload(values) {
+  const row = Object.fromEntries(columns.map(key => [key, String(values[key] ?? '').trim()]))
+  row.stage ||= 'lead'
+  row.next_followup ||= null
+  return row
+}
+action($('login'), async () => {
+  const values = Object.fromEntries(new FormData($('login')))
+  unwrap(await client.auth.signInWithOtp({email: values.email, options: {shouldCreateUser: false, emailRedirectTo: new URL('./', location.href).href}}))
+  $('login').reset()
+})
+action($('logout'), async () => unwrap(await client.auth.signOut()))
+action($('add'), () => openEditor())
+action(customerForm, async () => {
+  const row = payload(Object.fromEntries(new FormData(customerForm)))
+  const version = accountVersion
+  const id = selected?.id
+  const query = client.from('crm_customers')
+  unwrap(await (id ? query.update(row).eq('id',id).select('id').single() : query.insert(row)))
+  if (version !== accountVersion) return
+  editor.close()
+  try { await load() }
+  catch (error) { $('status').textContent = '已儲存。重新載入失敗，請重新整理頁面。' }
+})
+action($('activity'), async () => {
+  const id = selected.id
+  const version = accountVersion
+  unwrap(await client.from('crm_activities').insert({customer_id:id,note:$('activity').elements.note.value.trim()}))
+  if (version !== accountVersion || id !== selected?.id || !editor.open) return
+  $('activity').reset()
+  try { await history() }
+  catch (error) { $('dialog-status').textContent = '已新增紀錄。請重新開啟客戶資料。' }
+})
+action($('export'), () => {
+  const url = URL.createObjectURL(new Blob([encodeCsv(rows)],{type:'text/csv;charset=utf-8'}))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = 'mashang-crm.csv'
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+})
+action($('import'), async () => {
+  const input = $('import'), file = input.files[0]
+  input.value = ''
+  if (!file) return
+  const version = accountVersion
+  const imported = decodeCsv(await file.text()).map(payload)
+  if (version !== accountVersion || !session || !imported.length) return
+  if (!confirm('新增 ' + imported.length + ' 筆客戶？重複匯入會建立新資料。')) return
+  unwrap(await client.from('crm_customers').insert(imported))
+  $('status').textContent = '已匯入 ' + imported.length + ' 筆'
+  try { await load() }
+  catch (error) { $('status').textContent += '，請重新整理以查看資料。' }
+})
+$('search').addEventListener('input',render)
+$('due').addEventListener('change',render)
+editor.querySelector('[data-close]').onclick = () => editor.close()
+editor.addEventListener('close', () => { if (!editor.open) selected = null })
+
+try {
+  if (!/^https:\/\/[a-z0-9]+\.supabase\.co\/?$/.test(config.url) || !config.publishableKey.startsWith('sb_publishable_')) {
+    throw Error('尚未設定 Supabase。請填入專案網址與 publishable key。')
+  }
+  const { createClient } = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.89.0/+esm')
+  client = createClient(config.url,config.publishableKey)
+  client.auth.onAuthStateChange((event, next) => {
+    const changed = session?.user.id !== next?.user.id
+    session = next
+    $('login').hidden = Boolean(next)
+    $('logout').hidden = !next
+    $('crm').hidden = !next
+    if (changed) {
+      accountVersion++
+      editor.close()
+      selected = null
+      rows = []
+      render()
+      $('status').textContent = ''
+      if (next) {
+        const version = accountVersion
+        setTimeout(() => load().catch(error => {
+          if (version === accountVersion) $('status').textContent = error.message
+        }),0)
+      }
+    }
+  })
+} catch (error) { $('status').textContent = error.message }
+

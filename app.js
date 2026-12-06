@@ -143,6 +143,43 @@ $('due').addEventListener('change',render)
 editor.querySelector('[data-close]').onclick = () => editor.close()
 editor.addEventListener('close', () => { if (!editor.open) selected = null })
 
+const staffPanel = $('staff-panel')
+const staffForm = $('staff-form')
+async function manageStaff(actionName = 'list', email = null, ai = false) {
+  const version = accountVersion
+  const data = unwrap(await client.rpc('crm_staff', {action: actionName, staff_email: email, ai_enabled: ai}))
+  if (version !== accountVersion) return
+  staffPanel.hidden = false
+  $('staff-list').replaceChildren(...data.map(person => {
+    const row = document.createElement('article')
+    const name = document.createElement('span')
+    name.textContent = person.email + (person.role === 'owner' ? ' · 最高管理員' : '')
+    row.append(name)
+    if (person.role === 'owner') return row
+    const form = document.createElement('form')
+    const label = document.createElement('label')
+    const checkbox = document.createElement('input')
+    checkbox.type = 'checkbox'
+    checkbox.checked = person.ai_search
+    label.append(checkbox, ' 允許 AI 搜尋')
+    const save = document.createElement('button')
+    save.textContent = '儲存'
+    form.append(label, save)
+    action(form, () => manageStaff('save', person.email, checkbox.checked))
+    const remove = document.createElement('button')
+    remove.textContent = '移除'
+    action(remove, async () => {
+      if (confirm('移除 ' + person.email + ' 的業務人員權限？')) await manageStaff('remove', person.email)
+    })
+    row.append(form, remove)
+    return row
+  }))
+}
+if (staffForm) action(staffForm, async () => {
+  await manageStaff('save', staffForm.elements.email.value, staffForm.elements.ai.checked)
+  staffForm.reset()
+})
+
 const form = $('lead-search')
 action(form, async () => {
   const version = accountVersion
@@ -196,6 +233,13 @@ try {
     $('crm').hidden = !next
     if (changed) {
       accountVersion++
+      if (staffPanel) {
+      staffPanel.hidden = true
+      staffPanel.open = false
+      $('staff-list').replaceChildren()
+      staffForm.reset()
+      if (next) setTimeout(() => manageStaff().catch(() => {}), 0)
+      }
       lead-results.replaceChildren()
       form.reset()
       editor.close()

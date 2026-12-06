@@ -143,6 +143,45 @@ $('due').addEventListener('change',render)
 editor.querySelector('[data-close]').onclick = () => editor.close()
 editor.addEventListener('close', () => { if (!editor.open) selected = null })
 
+const form = $('lead-search')
+action(form, async () => {
+  const version = accountVersion
+  const results = $('lead-results')
+  results.replaceChildren()
+  const criteria = Object.fromEntries(new FormData(form))
+  const {data, error} = await client.functions.invoke('lead-search', {body: criteria})
+  if (version !== accountVersion) return
+  if (error) {
+    const detail = await error.context?.json?.().catch(() => null)
+    throw Error(detail?.error || '商家搜尋暫時無法使用')
+  }
+  $('status').textContent = data.ids.length
+    ? '搜尋「' + data.query + '」找到 ' + data.ids.length + ' 筆商家'
+    : '搜尋「' + data.query + '」未找到商家'
+  for (const [index, id] of data.ids.entries()) {
+    const item = document.createElement('li')
+    const url = new URL('https://www.google.com/maps/search/')
+    url.search = new URLSearchParams({api:'1', query:id, query_place_id:id})
+    const link = document.createElement('a')
+    link.href = url.href
+    link.target = '_blank'
+    link.rel = 'noopener noreferrer'
+    link.textContent = '在 Google 地圖查看商家 ' + (index + 1)
+    const button = document.createElement('button')
+    const existing = rows.find(row => row.notes.split(/\r?\n/).includes(url.href))
+    button.textContent = existing ? '查看既有客戶' : '建立客戶'
+    action(button, async () => {
+      if (existing) return openEditor(existing)
+      await openEditor()
+      customerForm.elements.region.value = criteria.region === '全台灣' ? '' : criteria.region
+      customerForm.elements.industry.value = criteria.industry
+      customerForm.elements.notes.value = url.href
+    })
+    item.append(link, ' ', button)
+    results.append(item)
+  }
+})
+
 try {
   if (!/^https:\/\/[a-z0-9]+\.supabase\.co\/?$/.test(config.url) || !config.publishableKey.startsWith('sb_publishable_')) {
     throw Error('尚未設定 Supabase。請填入專案網址與 publishable key。')
@@ -157,6 +196,8 @@ try {
     $('crm').hidden = !next
     if (changed) {
       accountVersion++
+      lead-results.replaceChildren()
+      form.reset()
       editor.close()
       selected = null
       rows = []
@@ -171,4 +212,6 @@ try {
     }
   })
 } catch (error) { $('status').textContent = error.message }
+
+
 

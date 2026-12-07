@@ -1,4 +1,5 @@
-export const columns = ['name','contact','phone','region','industry','stage','next_followup','notes']
+const legacyColumns = ['name','contact','phone','region','industry','stage','next_followup','notes']
+export const columns = [...legacyColumns, 'line']
 
 export function encodeCsv(rows) {
   const quote = value => {
@@ -34,9 +35,9 @@ export function decodeCsv(text) {
   if (quoted) throw Error('CSV 引號未關閉')
   if (row.length || field || closed) finishRow()
   const headers = records.shift()
-  if (headers?.join(',') !== columns.join(',')) throw Error('請使用匯出 CSV 的欄位格式')
+  if (![columns.join(','), legacyColumns.join(',')].includes(headers?.join(','))) throw Error('請使用匯出 CSV 的欄位格式')
   return records.filter(values => !(values.length === 1 && !values[0])).map((values, index) => {
-    if (values.length !== columns.length || !values[0].trim()) throw Error('CSV 資料列 ' + (index + 2) + ' 格式錯誤')
-    return Object.fromEntries(columns.map((key, i) => [key, values[i]]))
+    if (values.length !== headers.length || !values[0].trim()) throw Error('CSV 資料列 ' + (index + 2) + ' 格式錯誤')
+    return Object.fromEntries(headers.map((key, i) => [key, key === 'line' && values[i].startsWith("'@") ? values[i].slice(1) : values[i]]))
   })
 }

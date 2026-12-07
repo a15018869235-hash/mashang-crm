@@ -333,7 +333,7 @@ try {
       staffCount.textContent = ''
       if (next) setTimeout(() => manageStaff().catch(() => {}), 0)
       }
-      lead-results.replaceChildren()
+      $('lead-results').replaceChildren()
       form.reset()
       editor.close()
       selected = null

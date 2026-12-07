@@ -145,10 +145,21 @@ editor.addEventListener('close', () => { if (!editor.open) selected = null })
 
 const staffPanel = $('staff-panel')
 const staffForm = $('staff-form')
-async function manageStaff(actionName = 'list', email = null, ai = false) {
+let staffBusy = false
+const staffMessage = document.createElement('p')
+staffMessage.setAttribute('role', 'status')
+const staffCount = document.createElement('h3')
+if (staffForm) staffForm.after(staffMessage, staffCount)
+async function manageStaff(actionName = 'list', email = null, ai = false, confirmation = '已新增至業務人員名單') {
+  if (staffBusy) return false
   const version = accountVersion
+  staffBusy = true
+  if (actionName !== 'list') staffMessage.textContent = '正在更新名單…'
+  try {
   const data = unwrap(await client.rpc('crm_staff', {action: actionName, staff_email: email, ai_enabled: ai}))
-  if (version !== accountVersion) return
+  if (version !== accountVersion) return false
+  const count = data.filter(person => person.role === 'sales').length
+  staffCount.textContent = count ? '業務人員（' + count + ' 位）' : '尚未新增業務人員'
   staffPanel.hidden = false
   $('staff-list').replaceChildren(...data.map(person => {
     const row = document.createElement('article')
@@ -165,19 +176,29 @@ async function manageStaff(actionName = 'list', email = null, ai = false) {
     const save = document.createElement('button')
     save.textContent = '儲存'
     form.append(label, save)
-    action(form, () => manageStaff('save', person.email, checkbox.checked))
+    action(form, () => manageStaff('save', person.email, checkbox.checked, '已更新 AI 搜尋權限'))
     const remove = document.createElement('button')
-    remove.textContent = '移除'
+    remove.textContent = '移除業務人員'
+    remove.setAttribute('aria-label', '移除業務人員 ' + person.email)
     action(remove, async () => {
       if (confirm('移除 ' + person.email + ' 的業務人員權限？')) await manageStaff('remove', person.email)
     })
     row.append(form, remove)
     return row
   }))
+  if (actionName !== 'list') staffMessage.textContent = email + ' · ' + (actionName === 'remove' ? '已從名單移除' : confirmation)
+  return true
+  } catch (error) {
+    if (version !== accountVersion) return false
+    if (actionName !== 'list') staffMessage.textContent = error.message || '名單更新失敗，請再試一次。'
+    else if (error.code !== '42501') $('status').textContent = '無法載入業務人員名單，請重新整理。'
+    return false
+  } finally {
+    staffBusy = false
+  }
 }
 if (staffForm) action(staffForm, async () => {
-  await manageStaff('save', staffForm.elements.email.value, staffForm.elements.ai.checked)
-  staffForm.reset()
+  if (await manageStaff('save', staffForm.elements.email.value.trim(), staffForm.elements.ai.checked)) staffForm.reset()
 })
 
 async function researchLeads(criteria, version, results, excludeQr) {
@@ -298,6 +319,8 @@ try {
       staffPanel.open = false
       $('staff-list').replaceChildren()
       staffForm.reset()
+      staffMessage.textContent = ''
+      staffCount.textContent = ''
       if (next) setTimeout(() => manageStaff().catch(() => {}), 0)
       }
       lead-results.replaceChildren()

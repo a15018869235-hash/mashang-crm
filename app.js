@@ -1,5 +1,5 @@
 import { config } from './config.js'
-import { columns, decodeCsv, encodeCsv } from './csv.js'
+import { columns, decodeCsv, encodeCsv } from './csv.js?v=customer-line'
 
 const $ = id => document.getElementById(id)
 const stages = { lead:'待開發', contacted:'已聯絡', proposal:'已報價', won:'已成交', lost:'已結案' }
@@ -40,7 +40,7 @@ function render() {
   const keyword = $('search').value.trim().toLowerCase()
   const due = row => row.next_followup && row.next_followup <= today
   const visible = rows.filter(row => (!$('due').checked || due(row)) &&
-    [row.name,row.contact,row.phone,row.region,row.industry].some(value => value.toLowerCase().includes(keyword)))
+    [row.name,row.contact,row.phone,row.region,row.industry,row.line ?? ''].some(value => value.toLowerCase().includes(keyword)))
   $('counts').textContent = '客戶 ' + rows.length + ' 家 · 待追蹤 ' + rows.filter(due).length + ' 家 · ' +
     Object.entries(stages).map(([key,label]) => label + ' ' + rows.filter(row => row.stage === key).length).join(' · ')
   $('customers').replaceChildren(...visible.map(row => {
@@ -78,7 +78,7 @@ async function openEditor(row = null) {
   $('activity').reset()
   $('activities').replaceChildren()
   $('dialog-status').textContent = ''
-  if (row) for (const key of columns) customerForm.elements[key].value = row[key] ?? ''
+  if (row) for (const key of columns) if (customerForm.elements[key]) customerForm.elements[key].value = row[key] ?? ''
   $('history').hidden = !row
   editor.showModal()
   try { await history() }
@@ -98,7 +98,9 @@ action($('login'), async () => {
 action($('logout'), async () => unwrap(await client.auth.signOut()))
 action($('add'), () => openEditor())
 action(customerForm, async () => {
-  const row = payload(Object.fromEntries(new FormData(customerForm)))
+  const values = Object.fromEntries(new FormData(customerForm))
+  const row = payload(values)
+  if (!Object.hasOwn(values, 'line')) delete row.line
   const version = accountVersion
   const id = selected?.id
   const query = client.from('crm_customers')
@@ -246,6 +248,7 @@ async function researchLeads(criteria, version, results, excludeQr) {
       customerForm.elements.region.value=criteria.region === '全台灣' ? '' : criteria.region
       customerForm.elements.industry.value=criteria.industry
       customerForm.elements.phone.value=lead.phone?.value || ''
+      if (customerForm.elements.line) customerForm.elements.line.value=lead.line?.value || ''
       customerForm.elements.notes.value=[lead.address,lead.line && 'LINE：'+lead.line.value, ...[lead.foodpanda,lead.ubereats,lead.qr,lead.phone,lead.line].map(e=>e?.url)].filter(Boolean).join('\n')
     })
     card.append(body,button)

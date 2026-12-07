@@ -95,6 +95,13 @@ action($('login'), async () => {
   unwrap(await client.auth.signInWithOtp({email: values.email, options: {shouldCreateUser: false, emailRedirectTo: new URL('./', location.href).href}}))
   $('login').reset()
 })
+const googleLogin = $('google-login')
+if (googleLogin) action(googleLogin, async () => {
+  unwrap(await client.auth.signInWithOAuth({
+    provider: 'google',
+    options: {redirectTo: new URL('./', location.href).href, queryParams: {prompt: 'select_account'}},
+  }))
+})
 action($('logout'), async () => unwrap(await client.auth.signOut()))
 action($('add'), () => openEditor())
 action(customerForm, async () => {

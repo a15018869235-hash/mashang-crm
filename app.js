@@ -264,6 +264,44 @@ async function researchLeads(criteria, version, results, excludeQr) {
   }
 }
 
+const addQualified = $('add-qualified')
+if (addQualified) action(addQualified, async () => {
+  const version = accountVersion
+  const message = $('status')
+  const {region, industry, keyword} = Object.fromEntries(new FormData($('lead-search')))
+  message.textContent = '正在查證商家，約需一分鐘…'
+  const {data,error} = await client.functions.invoke('lead-qualified',{body:{region,industry,keyword}})
+  if (version !== accountVersion || !session) return
+  if (error) {
+    const detail = await error.context?.json?.().catch(() => null)
+    throw Error(detail?.error || '一鍵查證服務暫時無法使用，未新增任何客戶。')
+  }
+  const current = await all(() => client.from('crm_customers').select('name,phone,notes').order('id'))
+  if (version !== accountVersion || !session) return
+  const normalize = value => value.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'')
+  const names = new Set(current.map(row=>normalize(row.name)))
+  const phones = new Set(current.map(row=>row.phone.replace(/\D/g,'')).filter(Boolean))
+  const batch = []
+  for (const lead of data.leads) {
+    const name = normalize(lead.name)
+    const phone = lead.phone.replace(/\D/g,'')
+    if (names.has(name) || phones.has(phone) || current.some(row=>row.notes.includes('query_place_id='+lead.id))) continue
+    names.add(name)
+    phones.add(phone)
+    const maps='https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(lead.name)+'&query_place_id='+lead.id
+    batch.push(payload({name:lead.name,phone:lead.phone,line:lead.line,region:region==='全台灣'?'':region,industry,stage:'lead',
+      notes:[lead.address,'總店：'+lead.headquarters,'餐點：'+lead.dishCount+' 道','Google 地圖：'+maps,
+        '菜單：'+lead.menuSource,'店內 QR 點餐查證：'+lead.qrSource,'店面照片：'+lead.interiorSource,
+        '門市查證：'+lead.chainSource,'電話來源：'+lead.phoneSource,lead.lineSource&&'LINE 來源：'+lead.lineSource,
+        ...lead.delivery.map(url=>'外送：'+url)].filter(Boolean).join('\n')}))
+  }
+  if (!batch.length) { message.textContent = '沒有符合全部條件且尚未入庫的商家，未新增客戶。'; return }
+  unwrap(await client.from('crm_customers').insert(batch))
+  if (version !== accountVersion) return
+  message.textContent = '已新增 '+batch.length+' 家符合條件的客戶。'
+  try { await load() } catch { message.textContent += ' 重新整理即可查看更新後的名單。' }
+})
+
 const form = $('lead-search')
 action(form, async () => {
   const version = accountVersion
